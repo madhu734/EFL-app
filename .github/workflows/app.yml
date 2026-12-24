@@ -12,17 +12,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: temurin
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-      - name: Build and test
+      - name: Build optimized APK
         run: |
           set -euo pipefail
           umask 077
           base64 --decode debug.keystore.base64 > debug.keystore
-          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --max-workers=2
+          gradle :app:assembleRelease --no-daemon --max-workers=2
       - name: Check package and compare previous signer
         run: |
           set -euo pipefail
@@ -41,9 +41,13 @@ jobs:
           name: EFL-Android
           path: dist/
           if-no-files-found: error
+      - name: Exercise data models and render UI with Robolectric
+        run: gradle :app:testDebugUnitTest --no-daemon --max-workers=2
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: EFL-screen-tests
-          path: app/build/screens/
+          path: |
+            app/build/screens/
+            app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: ignore
