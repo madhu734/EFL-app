@@ -1,5 +1,3 @@
-import java.io.File
-import java.net.URL
 
 plugins {
   alias(libs.plugins.android.application)
@@ -17,8 +15,8 @@ android {
     applicationId = "com.aistudio.eflportal.kbybzm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2000000
+    versionName = "2.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -41,10 +39,11 @@ android {
 
   buildTypes {
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isCrunchPngs = true
+      isShrinkResources = true
+      isMinifyEnabled = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("release")
+      signingConfig = signingConfigs.getByName(if (System.getenv("KEYSTORE_PATH").isNullOrBlank()) "debugConfig" else "release")
     }
     debug {
       signingConfig = signingConfigs.getByName("debugConfig")
@@ -72,13 +71,7 @@ secrets {
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
-  // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
-  // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
@@ -86,22 +79,16 @@ dependencies {
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
-  // implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.navigation.compose)
-  implementation(libs.androidx.room.ktx)
-  implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
-  // implementation(libs.firebase.ai)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
+  implementation("com.squareup.moshi:moshi:1.15.2")
   implementation(libs.okhttp)
-  // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
@@ -119,31 +106,5 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
-  "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
-
-// Automatically download launcher icons from the user's specified URL during Gradle sync/build
-try {
-    val destDirBase = project.file("src/main/res")
-    val imageUrl = "https://i.postimg.cc/nrgJD2Zm/EFL.png"
-    val bytes = URL(imageUrl).openStream().use { it.readBytes() }
-    val densities = listOf("hdpi", "mdpi", "xhdpi", "xxhdpi", "xxxhdpi")
-    densities.forEach { density ->
-        val destDir = File(destDirBase, "mipmap-$density")
-        if (!destDir.exists()) {
-            destDir.mkdirs()
-        }
-        val icLauncher = File(destDir, "ic_launcher.png")
-        icLauncher.writeBytes(bytes)
-        
-        val icLauncherRound = File(destDir, "ic_launcher_round.png")
-        icLauncherRound.writeBytes(bytes)
-    }
-    project.logger.lifecycle("Successfully downloaded and updated launcher icons in all mipmap directories.")
-} catch (e: Exception) {
-    project.logger.error("Failed to download launcher icons: ${e.message}", e)
-}
-
-
-

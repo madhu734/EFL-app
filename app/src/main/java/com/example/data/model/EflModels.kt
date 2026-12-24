@@ -15,7 +15,8 @@ annotation class FlexibleSquad
 
 @JsonClass(generateAdapter = true)
 data class PocketBaseResponse<T>(
-    @Json(name = "items") val items: List<T> = emptyList()
+    @Json(name = "items") val items: List<T> = emptyList(),
+    @Json(name = "totalPages") val totalPages: Int = 1
 )
 
 @JsonClass(generateAdapter = true)
@@ -38,7 +39,7 @@ data class Team(
             if (!ct.isNullOrEmpty()) return ct
             val sn = short_name?.trim()
             if (!sn.isNullOrEmpty()) return sn
-            return "Unnamed Team"
+            return name?.trim()?.takeIf { it.isNotBlank() } ?: "Unnamed Team"
         }
 
     val tableDisplayName: String
@@ -47,7 +48,7 @@ data class Team(
             if (!sn.isNullOrEmpty()) return sn
             val ct = crest_text?.trim()
             if (!ct.isNullOrEmpty()) return ct
-            return "Unnamed Team"
+            return name?.trim()?.takeIf { it.isNotBlank() } ?: "Unnamed Team"
         }
 
     val teamBgColorHex: String?
@@ -71,7 +72,7 @@ data class Player(
     @Json(name = "price") val price: Double? = null
 ) {
     val mergedCategory: String
-        get() = (category ?: catagory ?: "All").trim()
+        get() = (category?.takeIf { it.isNotBlank() } ?: catagory ?: "All").trim()
 
     val fplPrice: Double
         get() = efl_price ?: eflPrice ?: price ?: 7.0
@@ -356,7 +357,7 @@ class PocketBaseRelationAdapter {
                 reader.beginArray()
                 while (reader.hasNext()) {
                     if (reader.peek() == JsonReader.Token.STRING) {
-                        result.add(reader.nextString())
+                        reader.nextString().takeIf { it.isNotBlank() }?.let { result.add(it) }
                     } else {
                         reader.skipValue()
                     }
@@ -364,7 +365,7 @@ class PocketBaseRelationAdapter {
                 reader.endArray()
             }
             JsonReader.Token.STRING -> {
-                result.add(reader.nextString())
+                reader.nextString().takeIf { it.isNotBlank() }?.let { result.add(it) }
             }
             JsonReader.Token.NULL -> {
                 reader.nextNull<Unit>()
@@ -381,6 +382,7 @@ class PocketBaseRelationAdapter {
 }
 
 class FplUserAdapter {
+    private val squadMoshi = Moshi.Builder().build()
     @FromJson
     fun fromJson(reader: JsonReader): FplUser {
         var id = ""
@@ -441,7 +443,7 @@ class FplUserAdapter {
         if (peek == JsonReader.Token.BEGIN_OBJECT || peek == JsonReader.Token.BEGIN_ARRAY) {
             val value = reader.readJsonValue()
             return try {
-                val subMoshi = Moshi.Builder().addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory()).build()
+                val subMoshi = squadMoshi
                 subMoshi.adapter(Any::class.java).toJson(value)
             } catch (e: Exception) {
                 value?.toString()
@@ -487,7 +489,7 @@ class FplUserAdapter {
         val trimmed = value.trim()
         if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
             try {
-                val subMoshi = Moshi.Builder().addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory()).build()
+                val subMoshi = squadMoshi
                 val parsedObj = subMoshi.adapter(Any::class.java).fromJson(value)
                 val str = subMoshi.adapter(Any::class.java).toJson(parsedObj)
                 writer.value(str)

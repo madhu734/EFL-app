@@ -30,13 +30,13 @@ fun StandingsScreen(
     baseUrl: String,
     modifier: Modifier = Modifier
 ) {
-    if (standings.isEmpty()) {
+    if (standings.isEmpty() || standings.none { it.played > 0 }) {
         Box(
             modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Points table data will update soon.",
+                text = "Standings will appear after the first league result.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -227,7 +227,7 @@ fun StandingsScreen(
                             modifier = Modifier
                                 .width(46.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f))
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
                                 .padding(vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -235,7 +235,7 @@ fun StandingsScreen(
                                 text = "${row.pts}",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = MaterialTheme.colorScheme.primary
                                 ),
                                 textAlign = TextAlign.Center
                             )

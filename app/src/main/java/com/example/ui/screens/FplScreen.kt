@@ -48,6 +48,9 @@ import com.example.data.model.Player
 import com.example.data.model.Team
 import com.example.ui.EflViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -169,7 +172,8 @@ fun FplScreen(
             val now = System.currentTimeMillis()
             val diff = uiState.deadlineTime - now
             if (uiState.forceLock || diff <= 0) {
-                timeRemainingStr = "🔒 Matchday Locked"
+                timeRemainingStr = "Matchday locked"
+                break
             } else {
                 val sec = (diff / 1000) % 60
                 val min = (diff / (1000 * 60)) % 60
@@ -209,7 +213,7 @@ fun FplScreen(
                         )
                     }
                     Text(
-                        text = timeRemainingStr,
+                        text = if (!uiState.enableCountdown && !isDeadlinePassed) "Open" else timeRemainingStr,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 12.sp,
@@ -365,20 +369,32 @@ fun FplAuthScreen(viewModel: EflViewModel) {
     var selectedPhotoName by remember { mutableStateOf<String?>(null) }
     var usePhotoFromGallery by remember { mutableStateOf(false) }
 
+    val pickerScope = rememberCoroutineScope()
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: android.net.Uri? ->
-        if (uri != null) {
+        if (uri != null) pickerScope.launch {
             try {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(16384)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            require(output.size() + n <= 10 * 1024 * 1024)
+                            output.write(buffer, 0, n)
+                        }
+                        output.toByteArray()
+                    } ?: error("Cannot open image")
+                }
                 selectedPhotoUri = uri
-                val inputStream = context.contentResolver.openInputStream(uri)
-                val bytes = inputStream?.readBytes()
                 selectedPhotoBytes = bytes
                 selectedPhotoName = "avatar_${System.currentTimeMillis()}.jpg"
                 usePhotoFromGallery = true
             } catch (e: Exception) {
                 Log.e("FplScreen", "Error reading gallery picture bytes", e)
-                Toast.makeText(context, "Failed to load selected picture", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Select a readable image up to 10 MB", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -1253,10 +1269,10 @@ fun FplSquadManager(
     if (isPlayerSelectionVisible && selectingSlotKey != null) {
         PlayerDraftDialog(
             viewModel = viewModel,
-            slotKey = selectingSlotKey!!,
+            slotKey = selectingSlotKey ?: return,
             squadPlayers = squadPlayers,
             onSelect = { draftedPlayerId ->
-                squadPlayers[selectingSlotKey!!] = draftedPlayerId
+                selectingSlotKey?.let { squadPlayers[it] = draftedPlayerId }
                 isPlayerSelectionVisible = false
             },
             onDismiss = { isPlayerSelectionVisible = false }
@@ -1478,20 +1494,32 @@ fun FplProfileModal(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
 
+    val pickerScope = rememberCoroutineScope()
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: android.net.Uri? ->
-        if (uri != null) {
+        if (uri != null) pickerScope.launch {
             try {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(16384)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            require(output.size() + n <= 10 * 1024 * 1024)
+                            output.write(buffer, 0, n)
+                        }
+                        output.toByteArray()
+                    } ?: error("Cannot open image")
+                }
                 selectedPhotoUri = uri
-                val inputStream = context.contentResolver.openInputStream(uri)
-                val bytes = inputStream?.readBytes()
                 selectedPhotoBytes = bytes
                 selectedPhotoName = "avatar_${System.currentTimeMillis()}.jpg"
                 usePhotoFromGallery = true
             } catch (e: Exception) {
                 Log.e("FplScreen", "Error reading gallery picture bytes", e)
-                Toast.makeText(context, "Failed to load selected picture", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Select a readable image up to 10 MB", Toast.LENGTH_SHORT).show()
             }
         }
     }

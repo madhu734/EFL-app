@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.EflViewModel
@@ -58,19 +59,8 @@ fun MainAppContainer(viewModel: EflViewModel) {
     val searchQuery by viewModel.playerSearchQuery.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedPlayerCategory.collectAsStateWithLifecycle()
 
-    // Keep track of current primary navigation screen route
-    var activeTabRoute by remember { mutableStateOf("home") }
-
-    // Sync active navigation tab with navController state dynamically (system back button / navigation drawer)
-    LaunchedEffect(navController) {
-        navController.addOnDestinationChangedListener { _, destination, _ ->
-            val route = destination.route
-            if (route != null) {
-                activeTabRoute = route
-            }
-        }
-    }
-
+    val entry by navController.currentBackStackEntryAsState()
+    val activeTabRoute = entry?.destination?.route ?: "home"
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -80,23 +70,24 @@ fun MainAppContainer(viewModel: EflViewModel) {
                 title = {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "EFL",
+                            text = "EFL  /  JU",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = 1.sp
                             )
                         )
                         Text(
-                            text = "JU Dept. of English · Season $currentSeason",
+                            text = "Department of English",
                             style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 10.sp,
+                                fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
                         )
                     }
                 },
                 actions = {
-                    // Season tab switch button
+                    if (activeTabRoute == "teams") IconButton(onClick = { navController.popBackStack() }) { Icon(Icons.Default.ArrowBack, "Back") }
+                // Season tab switch button
                     Row(
                         modifier = Modifier
                             .background(
@@ -140,14 +131,14 @@ fun MainAppContainer(viewModel: EflViewModel) {
             if (activeTabRoute in primaryTabs) {
                 NavigationBar(
                     modifier = Modifier
-                        .navigationBarsPadding()
+                        .fillMaxWidth()
                         .testTag("bottom_navigation_bar"),
                     tonalElevation = 8.dp
                 ) {
                     NavigationBarItem(
                         selected = activeTabRoute == "home",
                         onClick = {
-                            activeTabRoute = "home"
+
                             navController.navigate("home") {
                                 popUpTo("home") { inclusive = true }
                             }
@@ -159,7 +150,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                     NavigationBarItem(
                         selected = activeTabRoute == "players",
                         onClick = {
-                            activeTabRoute = "players"
+
                             navController.navigate("players") {
                                 popUpTo("home") { saveState = true }
                                 launchSingleTop = true
@@ -173,7 +164,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                     NavigationBarItem(
                         selected = activeTabRoute == "table",
                         onClick = {
-                            activeTabRoute = "table"
+
                             navController.navigate("table") {
                                 popUpTo("home") { saveState = true }
                                 launchSingleTop = true
@@ -187,7 +178,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                     NavigationBarItem(
                         selected = activeTabRoute == "fpl",
                         onClick = {
-                            activeTabRoute = "fpl"
+
                             navController.navigate("fpl") {
                                 popUpTo("home") { saveState = true }
                                 launchSingleTop = true
@@ -201,7 +192,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                     NavigationBarItem(
                         selected = activeTabRoute == "more",
                         onClick = {
-                            activeTabRoute = "more"
+
                             navController.navigate("more") {
                                 popUpTo("home") { saveState = true }
                                 launchSingleTop = true
@@ -222,7 +213,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                 .padding(innerPadding)
         ) {
             PullToRefreshBox(
-                isRefreshing = uiState.isLoading && uiState.fplUsers.isNotEmpty(), // show refresh indicator only when we already have data
+                isRefreshing = uiState.refreshing,
                 onRefresh = { viewModel.loadData() },
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -232,13 +223,13 @@ fun MainAppContainer(viewModel: EflViewModel) {
                 startDestination = "home"
             ) {
                 composable("home") {
-                    HomeScreen(
-                        season = currentSeason,
-                        players = uiState.players,
-                        onViewTeamsClick = {
-                            activeTabRoute = "teams"
-                            navController.navigate("teams")
-                        }
+                    HomeScreen(currentSeason, uiState, viewModel.baseUrl,
+                        open = { route ->
+                            navController.navigate(route) {
+                                popUpTo("home") { saveState = true }
+                                launchSingleTop = true
+                            }
+                        }, archive = { viewModel.switchSeason("4") }
                     )
                 }
                 composable("teams") {
@@ -271,7 +262,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                 composable("more") {
                     MoreScreen(
                         onNavigateTo = { route ->
-                            activeTabRoute = route
+
                             navController.navigate(route)
                         }
                     )
@@ -288,7 +279,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                         currentSeason = currentSeason,
                         baseUrl = viewModel.baseUrl,
                         onBack = {
-                            activeTabRoute = "more"
+
                             navController.popBackStack()
                         }
                     )
@@ -304,7 +295,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                         currentSeason = currentSeason,
                         baseUrl = viewModel.baseUrl,
                         onBack = {
-                            activeTabRoute = "more"
+
                             navController.popBackStack()
                         }
                     )
@@ -313,10 +304,11 @@ fun MainAppContainer(viewModel: EflViewModel) {
                 composable("supporters") {
                     SupportersSubPage(
                         supporters = uiState.supporters,
+                        unavailable = uiState.supportersUnavailable,
                         teams = uiState.teams,
                         baseUrl = viewModel.baseUrl,
                         onBack = {
-                            activeTabRoute = "more"
+
                             navController.popBackStack()
                         }
                     )
@@ -325,7 +317,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                 composable("about") {
                     AboutSubPage(
                         onBack = {
-                            activeTabRoute = "more"
+
                             navController.popBackStack()
                         }
                     )
@@ -334,7 +326,7 @@ fun MainAppContainer(viewModel: EflViewModel) {
                 composable("support") {
                     SupportSubPage(
                         onBack = {
-                            activeTabRoute = "more"
+
                             navController.popBackStack()
                         }
                     )
@@ -382,10 +374,12 @@ fun MainAppContainer(viewModel: EflViewModel) {
                             tint = MaterialTheme.colorScheme.error
                         )
                         Text(
-                            text = errorMsg,
+                            text = errorMsg, modifier = Modifier.weight(1f),
                             color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodySmall
                         )
+                        TextButton(onClick = viewModel::loadData) { Text("Retry") }
+                        IconButton(onClick = viewModel::clearError) { Icon(Icons.Default.Close, "Dismiss") }
                     }
                 }
             }
@@ -404,7 +398,7 @@ fun SeasonBadgeButton(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
             .background(
-                if (active) MaterialTheme.colorScheme.error else Color.Transparent
+                if (active) MaterialTheme.colorScheme.primary else Color.Transparent
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -412,7 +406,7 @@ fun SeasonBadgeButton(
     ) {
         Text(
             text = label,
-            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp
         )

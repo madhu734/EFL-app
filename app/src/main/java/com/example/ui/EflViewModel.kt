@@ -27,9 +27,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.example.data.model.PocketBaseResponse
+import org.json.JSONObject
 
 data class EflUiState(
     val isLoading: Boolean = false,
+    val refreshing: Boolean = false,
+    val lastUpdated: Long = 0L,
+    val supportersUnavailable: Boolean = false,
     val teams: List<Team> = emptyList(),
     val players: List<Player> = emptyList(),
     val fixtures: List<Fixture> = emptyList(),
@@ -73,6 +83,8 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
     val baseUrl: String
         get() = if (_currentSeason.value == "4") "https://pbdb2.duckdns.org" else "https://efljudb.duckdns.org"
 
+    private var refresh: Job? = null
+
     init {
         loadData()
     }
@@ -87,7 +99,8 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
         if (_currentSeason.value == season) return
         _currentSeason.value = season
         sharedPrefs.edit().putString("activeSeason", season).apply()
-        // Reset state and load
+        refresh?.cancel()
+        _uiState.value = EflUiState()
         _playerSearchQuery.value = ""
         _selectedPlayerCategory.value = "All"
         loadData()
@@ -101,9 +114,13 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
         _selectedPlayerCategory.value = category
     }
 
+    fun clearError() { _uiState.update { it.copy(errorMessage = null) } }
+
     fun loadData() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        refresh?.cancel()
+        refresh = viewModelScope.launch {
+            val previous = _uiState.value
+            _uiState.update { it.copy(refreshing = true, errorMessage = null) }
             try {
                 val currentBase = baseUrl
                 Log.d("EflViewModel", "Fetching data from base url: $currentBase")
@@ -120,64 +137,38 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
                 val fplUsersUrl = "https://pbdb2.duckdns.org/api/collections/fpl_users/records?perPage=200"
                 val fplMatchDataUrl = "https://efljudb.duckdns.org/api/collections/fpl_match_data/records?perPage=100"
 
-                // Launch downloads in parallel or sequencially
                 val api = RetrofitClient.apiService
-                
-                val teamsList = try {
-                    api.getTeams(teamsUrl).items
-                } catch (e: Exception) {
-                    Log.e("EflViewModel", "Error fetching teams", e)
-                    emptyList()
+                val failures = mutableListOf<String>()
+                var noSupporters = false
+                fun <T> receive(label: String, url: String, fallback: List<T>,
+                    get: suspend (String) -> PocketBaseResponse<T>) = async {
+                    try {
+                        readPages(url, get)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (label == "Supporters" && e is retrofit2.HttpException && e.code() == 404) {
+                            noSupporters = true
+                        } else failures.add(label)
+                        fallback
+                    }
                 }
-
-                val playersList = try {
-                    api.getPlayers(playersUrl).items
-                } catch (e: Exception) {
-                    Log.e("EflViewModel", "Error fetching players", e)
-                    emptyList()
-                }
-
-                val fixturesList = try {
-                    api.getFixtures(fixturesUrl).items
-                } catch (e: Exception) {
-                    Log.e("EflViewModel", "Error fetching fixtures", e)
-                    emptyList()
-                }
-
-                val resultsList = try {
-                    api.getResults(resultsUrl).items
-                } catch (e: Exception) {
-                    Log.e("EflViewModel", "Error fetching results", e)
-                    emptyList()
-                }
-
-                val supportersList = try {
-                    api.getSupporters(supportersUrl).items
-                } catch (e: Exception) {
-                    Log.e("EflViewModel", "Error fetching supporters", e)
-                    emptyList()
-                }
-
-                val systemSettingsList = try {
-                    api.getSystemSettings(systemSettingsUrl).items
-                } catch (e: Exception) {
-                    Log.e("EflViewModel", "Error fetching FPL system settings", e)
-                    emptyList()
-                }
-
-                val fplUsersList = try {
-                    api.getFplUsers(fplUsersUrl).items
-                } catch (e: Exception) {
-                    Log.e("EflViewModel", "Error fetching FPL users", e)
-                    emptyList()
-                }
-
-                val fplMatchDataList = try {
-                    api.getFplMatchData(fplMatchDataUrl).items
-                } catch (e: Exception) {
-                    Log.e("EflViewModel", "Error fetching FPL match data", e)
-                    emptyList()
-                }
+                val t = receive("Teams", teamsUrl, previous.teams, api::getTeams)
+                val p = receive("Players", playersUrl, previous.players, api::getPlayers)
+                val f = receive("Fixtures", fixturesUrl, previous.fixtures, api::getFixtures)
+                val r = receive("Results", resultsUrl, previous.results, api::getResults)
+                val s = receive("Supporters", supportersUrl, previous.supporters, api::getSupporters)
+                val settings = receive("Deadlines", systemSettingsUrl, previous.systemSettings, api::getSystemSettings)
+                val managers = receive("Managers", fplUsersUrl, previous.fplUsers, api::getFplUsers)
+                val logs = receive("Fantasy stats", fplMatchDataUrl, previous.fplMatchData, api::getFplMatchData)
+                val teamsList = t.await()
+                val playersList = p.await().map { it.copy() }
+                val fixturesList = f.await()
+                val resultsList = r.await()
+                val supportersList = s.await()
+                val systemSettingsList = settings.await()
+                val fplUsersList = managers.await()
+                val fplMatchDataList = logs.await()
 
                 var activeMd = "MD 1"
                 var deadTime = 0L
@@ -191,21 +182,8 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
                         activeMd = setting.active_matchday ?: "MD 1"
                         snapTaken = setting.snapshot_taken == true
 
-                        setting.deadline?.let { dStr ->
-                            try {
-                                val normalizedDate = dStr.replace(" ", "T")
-                                val format = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
-                                format.timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                val date = format.parse(normalizedDate)
-                                if (date != null) {
-                                    deadTime = date.time
-                                }
-                            } catch (e: Exception) {
-                                Log.e("EflViewModel", "Error parsing deadline time: $dStr", e)
-                            }
-                        }
-
-                        setting.enable_countdown?.let { ec ->
+                        deadTime = matchTime(setting.deadline)?.time ?: 0L
+                    setting.enable_countdown?.let { ec ->
                             val ecString = ec.toString().lowercase().trim()
                             enCountdown = (ecString == "true" || ecString == "yes" || ecString == "1")
                         }
@@ -218,11 +196,13 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 // Compute FPL player points
-                calculateGlobalFplPoints(playersList, resultsList, fixturesList, fplMatchDataList)
+                withContext(Dispatchers.Default) {
+                    calculateGlobalFplPoints(playersList, resultsList, fixturesList, fplMatchDataList)
+                }
 
                 val savedUserId = sharedPrefs.getString("fpl_user_id", null)
                 val currentFplUser = if (savedUserId != null) {
-                    fplUsersList.firstOrNull { it.id == savedUserId }
+                    fplUsersList.firstOrNull { it.id == savedUserId } ?: _uiState.value.currentFplUser?.takeIf { it.id == savedUserId && "Managers" in failures }
                 } else null
 
                 // Calculate Standings Table Row
@@ -230,7 +210,9 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
 
                 _uiState.update {
                     it.copy(
-                        isLoading = false,
+                        refreshing = false,
+                        supportersUnavailable = noSupporters,
+                        lastUpdated = if (failures.isEmpty()) System.currentTimeMillis() else previous.lastUpdated,
                         teams = teamsList,
                         players = playersList,
                         fixtures = fixturesList,
@@ -245,15 +227,17 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
                         deadlineTime = deadTime,
                         snapshotTaken = snapTaken,
                         enableCountdown = enCountdown,
-                        forceLock = fLock,
-                        errorMessage = null
+                        forceLock = fLock || "Deadlines" in failures,
+                        errorMessage = if (failures.isEmpty()) null else if (failures.size >= 4) "League data unavailable. Check your connection." else "Could not refresh " + failures.joinToString()
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("EflViewModel", "Error aggregating EFL resources", e)
                 _uiState.update {
                     it.copy(
-                        isLoading = false,
+                        refreshing = false,
                         errorMessage = "Unable to fetch league data. Please swipe down or check your internet connection."
                     )
                 }
@@ -368,13 +352,15 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
         fixtures: List<Fixture>,
         matchData: List<FplMatchData>
     ) {
+        val logs = matchData.flatMap { row -> row.fixture.map { it to row } }.toMap()
+        val scores = results.flatMap { row -> row.fixture.map { it to row } }.toMap()
         for (p in players) {
             p.computedPoints = 0
             val pTeamId = p.team.firstOrNull() ?: continue
 
             for (fix in fixtures) {
-                val log = matchData.firstOrNull { l -> l.fixture.contains(fix.id) } ?: continue
-                val res = results.firstOrNull { r -> r.fixture.contains(fix.id) } ?: continue
+                val log = logs[fix.id] ?: continue
+                val res = scores[fix.id] ?: continue
 
                 val t1Id = fix.team1.firstOrNull() ?: continue
                 val t2Id = fix.team2.firstOrNull() ?: continue
@@ -800,7 +786,7 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             try {
-                val json = "{\"identity\":\"$email\",\"password\":\"${padPassword(pin)}\"}"
+                val json = JSONObject().put("identity", email.trim()).put("password", padPassword(pin)).toString()
                 val body = json.toRequestBody("application/json".toMediaTypeOrNull())
                 val response = RetrofitClient.apiService.executePost("https://pbdb2.duckdns.org/api/collections/fpl_users/auth-with-password", body)
                 
@@ -919,7 +905,7 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             try {
-                val json = "{\"email\":\"$email\"}"
+                val json = JSONObject().put("email", email.trim()).toString()
                 val body = json.toRequestBody("application/json".toMediaTypeOrNull())
                 RetrofitClient.apiService.executePost("https://pbdb2.duckdns.org/api/collections/fpl_users/request-password-reset", body)
                 onSuccess()
@@ -936,7 +922,7 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isLoading = true) }
             try {
                 val padded = padPassword(pin)
-                val json = "{\"token\":\"$token\",\"password\":\"$padded\",\"passwordConfirm\":\"$padded\"}"
+                val json = JSONObject().put("token", token).put("password", padded).put("passwordConfirm", padded).toString()
                 val body = json.toRequestBody("application/json".toMediaTypeOrNull())
                 RetrofitClient.apiService.executePost("https://pbdb2.duckdns.org/api/collections/fpl_users/confirm-password-reset", body)
                 onSuccess()
@@ -957,7 +943,7 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             try {
-                val filter = "(batch='${batch.trim()}' && email='${email.trim()}')"
+                val filter = "(batch=" + JSONObject.quote(batch.trim()) + " && email=" + JSONObject.quote(email.trim()) + ")"
                 val url = "https://pbdb2.duckdns.org/api/collections/fpl_users/records?filter=${java.net.URLEncoder.encode(filter, "UTF-8")}"
                 val response = RetrofitClient.apiService.getFplUsers(url)
                 if (response.items.isNotEmpty()) {
@@ -984,7 +970,7 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isLoading = true) }
             try {
                 val padded = padPassword(newPin)
-                val json = "{\"password\":\"$padded\",\"passwordConfirm\":\"$padded\"}"
+                val json = JSONObject().put("password", padded).put("passwordConfirm", padded).toString()
                 val body = json.toRequestBody("application/json".toMediaTypeOrNull())
                 val patchUrl = "https://pbdb2.duckdns.org/api/collections/fpl_users/records/$userId"
                 RetrofitClient.apiService.executePatch(patchUrl, body)
@@ -1010,16 +996,16 @@ class EflViewModel(application: Application) : AndroidViewModel(application) {
             val user = _uiState.value.currentFplUser ?: return@launch
             _uiState.update { it.copy(isLoading = true) }
             try {
-                val pEntries = players.entries.joinToString(",") { (k, v) ->
-                    if (v != null) "\"$k\":\"$v\"" else "\"$k\":null"
+                if (_uiState.value.forceLock || System.currentTimeMillis() >= _uiState.value.deadlineTime) {
+                    onError("This matchday is locked. Refresh to see the new deadline.")
+                    return@launch
                 }
-                val capVal = if (captainKey != null) "\"${players[captainKey]}\"" else "null"
-                val vcVal = if (viceCaptainKey != null) "\"${players[viceCaptainKey]}\"" else "null"
-                
-                val squadJson = "{\"formation\":\"$formation\",\"players\":{$pEntries},\"captain\":$capVal,\"viceCaptain\":$vcVal}"
-                val escapedSquadJson = squadJson.replace("\"", "\\\"")
-                
-                val patchJson = "{\"squad\":\"$escapedSquadJson\"}"
+                val slots = JSONObject()
+                players.forEach { (slot, id) -> slots.put(slot, id ?: JSONObject.NULL) }
+                val squadJson = JSONObject().put("formation", formation).put("players", slots)
+                    .put("captain", captainKey?.let { players[it] } ?: JSONObject.NULL)
+                    .put("viceCaptain", viceCaptainKey?.let { players[it] } ?: JSONObject.NULL)
+                val patchJson = JSONObject().put("squad", squadJson.toString()).toString()
                 val body = patchJson.toRequestBody("application/json".toMediaTypeOrNull())
                 
                 val patchUrl = "https://pbdb2.duckdns.org/api/collections/fpl_users/records/${user.id}"

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.ui.platform.LocalContext
 import android.content.Intent
 import android.net.Uri
+import com.example.ui.matchTime
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -152,26 +153,11 @@ fun FixturesSubPage(
 ) {
     var showOnlyUpcoming by remember { mutableStateOf(false) }
 
-    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
-    val sdfAlternative = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-
     val now = Date()
-
-    val filteredFixtures = if (showOnlyUpcoming) {
-        fixtures.filter { f ->
-            if (f.match_date.isNullOrEmpty()) return@filter true
-            try {
-                val date = sdf.parse(f.match_date) ?: sdfAlternative.parse(f.match_date)
-                date != null && date.after(now)
-            } catch (e: Exception) {
-                true
-            }
-        }
-    } else {
-        fixtures
-    }
+    val completed = remember(results) { results.flatMap { it.fixture }.toSet() }
+    val filteredFixtures = if (showOnlyUpcoming) fixtures.filter {
+        it.id !in completed && (matchTime(it.match_date)?.after(now) ?: true)
+    } else fixtures
 
     // Group fixtures by match_type / Matchday
     val groupedFixtures = filteredFixtures.groupBy { it.match_type ?: "OTHER MATCHES" }
@@ -203,7 +189,7 @@ fun FixturesSubPage(
             )
         }
     ) { paddingValues ->
-        if (fixtures.isEmpty()) {
+        if (filteredFixtures.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -211,7 +197,7 @@ fun FixturesSubPage(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No match fixtures found.",
+                    text = if (showOnlyUpcoming) "No upcoming fixtures. Turn off the filter to see all matches." else "Fixtures have not been published yet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -293,13 +279,8 @@ fun FixturesSubPage(
                                             )
                                         }
                                     } else {
-                                        val isUpcoming = try {
-                                            val date = sdf.parse(fix.match_date ?: "") ?: sdfAlternative.parse(fix.match_date ?: "")
-                                            date != null && date.after(now)
-                                        } catch (e: Exception) {
-                                            true
-                                        }
-                                        if (isUpcoming) {
+                                        val isUpcoming = matchTime(fix.match_date)?.after(now) ?: true
+                                if (isUpcoming) {
                                             Surface(
                                                 shape = RoundedCornerShape(4.dp),
                                                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
@@ -622,24 +603,10 @@ fun FixturesSubPage(
 
 // Helper function to format match dates beautifully
 fun formatMatchDate(dateStr: String?): String {
-    if (dateStr.isNullOrEmpty()) return "TBA"
-    return try {
-        val inputFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        val outputFormat = SimpleDateFormat("EEEE, d MMM yyyy · HH:mm", Locale.getDefault())
-        val date = inputFormat.parse(dateStr) ?: return dateStr.split(".").first().replace("T", " ")
-        outputFormat.format(date)
-    } catch (e: Exception) {
-        try {
-            val inputFormat2 = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-            val date = inputFormat2.parse(dateStr) ?: return dateStr
-            val outputFormat2 = SimpleDateFormat("EEEE, d MMM yyyy · HH:mm", Locale.getDefault())
-            outputFormat2.format(date)
-        } catch (e2: Exception) {
-            dateStr.replace("T", " ").replace("Z", "")
-        }
-    }
+    val date = matchTime(dateStr) ?: return "Time to be announced"
+    return SimpleDateFormat("EEE, d MMM yyyy · h:mm a", Locale.ENGLISH).apply {
+        timeZone = TimeZone.getTimeZone("Asia/Dhaka")
+    }.format(date) + " BDT"
 }
 
 fun getGoalSuffix(res: Result, scorerId: String, isT1: Boolean, previousScoredCount: Int): String {
@@ -1117,6 +1084,7 @@ fun ResultsSubPage(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SupportersSubPage(
+    unavailable: Boolean = false,
     supporters: List<Supporter>,
     teams: List<Team>,
     baseUrl: String,
@@ -1142,7 +1110,7 @@ fun SupportersSubPage(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No supporter logs available.",
+                    text = if (unavailable) "Supporters are unavailable for this season." else "No supporters yet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

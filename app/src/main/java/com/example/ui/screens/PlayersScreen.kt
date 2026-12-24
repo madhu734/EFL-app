@@ -50,7 +50,8 @@ fun PlayersScreen(
     // Filter logic
     val filteredPlayers = remember(players, searchQuery, selectedCategory) {
         players.filter { player ->
-            val matchesSearch = (player.name ?: "").contains(searchQuery, ignoreCase = true)
+            val matchesSearch = listOf(player.name, player.batch, player.position, player.naturalRole)
+                .any { it.orEmpty().contains(searchQuery.trim(), ignoreCase = true) }
             val matchesCategory = if (selectedCategory == "All") {
                 true
             } else {
@@ -74,7 +75,7 @@ fun PlayersScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChanged,
-                placeholder = { Text("Search players by name...") },
+                placeholder = { Text("Name, batch or position") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
@@ -144,7 +145,7 @@ fun PlayersScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No players found.",
+                    text = if (players.isEmpty()) "The squad list has not been published yet." else "No matches. Try another name or category.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
